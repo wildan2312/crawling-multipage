@@ -1,0 +1,10 @@
+services:
+  crawling-multipage:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "9029:5000"
+    environment:
+      - TZ=Asia/Jakarta

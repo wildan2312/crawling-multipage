@@ -1,0 +1,286 @@
+{% extends "base.html" %}
+
+{% block title %}URL Crawler & PageRank Visualizer{% endblock %}
+
+{% block head_extra %}
+<script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<style>
+    #network-graph {
+        width: 100%;
+        height: 550px;
+        background-color: #ffffff;
+        border: 1px solid #e5e7eb;
+        border-radius: 0.5rem;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <h1 class="text-2xl font-bold text-slate-900">URL Crawler & Analisis PageRank</h1>
+    <p class="text-sm text-slate-500">Masukkan URL target, tentukan kedalaman crawling, dan analisis struktur tautan serta skor PageRank.</p>
+</div>
+
+<!-- Panel Kontrol Input -->
+<div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 mb-6">
+    <form id="crawl-form" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+        <div class="md:col-span-6">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">URL Website Target</label>
+            <input type="text" id="url-input" placeholder="https://www.trunojoyo.ac.id" required
+                class="w-full px-3.5 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+        </div>
+
+        <div class="md:col-span-2">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Kedalaman (Depth)</label>
+            <select id="depth-input" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+                <option value="1" selected>Depth 1 (Cepat)</option>
+                <option value="2">Depth 2 (Menengah)</option>
+                <option value="3">Depth 3 (Dalam)</option>
+            </select>
+        </div>
+
+        <div class="md:col-span-2">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Batas Halaman</label>
+            <input type="number" id="max-pages-input" value="50" min="5" max="300"
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+        </div>
+
+        <div class="md:col-span-2">
+            <button type="submit" id="submit-btn"
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition text-sm">
+                Mulai Crawling
+            </button>
+        </div>
+    </form>
+
+    <!-- Status / Loading Indicator -->
+    <div id="status-bar" class="hidden mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-sm">
+        <div class="flex items-center gap-2 text-blue-600 font-medium" id="loading-text">
+            <svg class="animate-spin h-4 w-4 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path>
+            </svg>
+            <span>Sedang melakukan crawling & menghitung PageRank...</span>
+        </div>
+        <div id="stats-badge" class="hidden text-slate-600">
+            Total Node: <strong id="stat-nodes">0</strong> | Total Tautan: <strong id="stat-edges">0</strong>
+        </div>
+    </div>
+</div>
+
+<!-- Visualisasi Graph -->
+<div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 mb-6">
+    <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
+        <h2 class="text-base font-bold text-slate-800">Visualisasi Relasi Link (Directed Graph)</h2>
+        <div class="flex items-center gap-3 text-xs text-slate-600">
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-[#fef9c3] border border-slate-300 inline-block"></span> PageRank Rendah</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-[#facc15] inline-block"></span> Menengah</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-[#991b1b] inline-block"></span> PageRank Tinggi</span>
+        </div>
+    </div>
+    <div id="network-graph"></div>
+</div>
+
+<!-- Tabel Peringkat PageRank -->
+<div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+    <div class="flex flex-wrap justify-between items-center mb-4 gap-3">
+        <div>
+            <h2 class="text-base font-bold text-slate-800">Peringkat Nilai PageRank</h2>
+            <p class="text-xs text-slate-500">Daftar URL yang terhubung diurutkan berdasarkan nilai PageRank tertinggi.</p>
+        </div>
+
+        <div class="flex items-center gap-2">
+            <label class="text-xs font-semibold text-slate-600">Tampilkan Top:</label>
+            <select id="top-n-select" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm bg-white">
+                <option value="10" selected>Top 10</option>
+                <option value="20">Top 20</option>
+                <option value="50">Top 50</option>
+                <option value="all">Semua URL</option>
+                <option value="custom">Custom...</option>
+            </select>
+            <input type="number" id="top-n-custom" placeholder="Jumlah" min="1"
+                class="hidden w-24 px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm">
+        </div>
+    </div>
+
+    <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+            <thead>
+                <tr class="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                    <th class="py-3 px-4 w-16">Rank</th>
+                    <th class="py-3 px-4">URL / Halaman</th>
+                    <th class="py-3 px-4 text-right">Nilai PageRank</th>
+                    <th class="py-3 px-4 text-center">Incoming Links</th>
+                    <th class="py-3 px-4 text-center">Outgoing Links</th>
+                </tr>
+            </thead>
+            <tbody id="pagerank-table-body" class="divide-y divide-slate-100 text-sm">
+                <tr>
+                    <td colspan="5" class="py-8 text-center text-slate-400">Belum ada data. Silakan masukkan URL dan klik Mulai Crawling.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+    let allNodesData = [];
+    let network = null;
+
+    function getNodeColor(score, minScore, maxScore) {
+        if (maxScore === minScore) return '#facc15';
+        const ratio = (score - minScore) / (maxScore - minScore);
+        if (ratio > 0.65) return '#991b1b';
+        if (ratio > 0.25) return '#facc15';
+        return '#fef9c3';
+    }
+
+    function renderGraph(nodesData, edgesData) {
+        const container = document.getElementById('network-graph');
+        if (nodesData.length === 0) return;
+
+        const scores = nodesData.map(n => n.pagerank);
+        const minScore = Math.min(...scores);
+        const maxScore = Math.max(...scores);
+
+        const visNodes = new vis.DataSet(nodesData.map((node, index) => {
+            const showLabel = index < 15;
+            const shortLabel = node.label.length > 35 ? node.label.substring(0, 35) + '...' : node.label;
+
+            return {
+                id: node.id,
+                label: showLabel ? shortLabel : '',
+                title: `${node.id}\nPageRank: ${node.pagerank}\nIn-Links: ${node.in_degree}`,
+                color: {
+                    background: getNodeColor(node.pagerank, minScore, maxScore),
+                    border: '#cbd5e1',
+                    highlight: { background: '#2563eb', border: '#1d4ed8' }
+                },
+                size: 10 + ((node.pagerank - minScore) / (maxScore - minScore || 1)) * 12
+            };
+        }));
+
+        const visEdges = new vis.DataSet(edgesData.map(edge => ({
+            from: edge.from,
+            to: edge.to,
+            arrows: { to: { enabled: true, scaleFactor: 0.5 } },
+            color: { color: '#64748b', opacity: 0.45 }
+        })));
+
+        const options = {
+            nodes: {
+                shape: 'dot',
+                font: { size: 11, color: '#334155' }
+            },
+            edges: {
+                smooth: { type: 'continuous' }
+            },
+            physics: {
+                stabilization: true,
+                barnesHut: {
+                    gravitationalConstant: -3000,
+                    springLength: 140
+                }
+            },
+            interaction: { hover: true, tooltipDelay: 100 }
+        };
+
+        network = new vis.Network(container, { nodes: visNodes, edges: visEdges }, options);
+    }
+
+    function renderTable() {
+        const tbody = document.getElementById('pagerank-table-body');
+        const selectVal = document.getElementById('top-n-select').value;
+        const customVal = parseInt(document.getElementById('top-n-custom').value);
+
+        let limit = allNodesData.length;
+        if (selectVal === 'custom' && customVal > 0) {
+            limit = customVal;
+        } else if (selectVal !== 'all' && selectVal !== 'custom') {
+            limit = parseInt(selectVal);
+        }
+
+        const slicedData = allNodesData.slice(0, limit);
+
+        if (slicedData.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">Tidak ada data ditemukan.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = slicedData.map((item, idx) => `
+            <tr class="hover:bg-slate-50 transition">
+                <td class="py-3 px-4 font-bold text-slate-700">#${idx + 1}</td>
+                <td class="py-3 px-4">
+                    <a href="${item.id}" target="_blank" class="text-blue-600 hover:underline break-all">${item.id}</a>
+                </td>
+                <td class="py-3 px-4 text-right font-mono font-semibold text-slate-800">${item.pagerank.toFixed(6)}</td>
+                <td class="py-3 px-4 text-center text-slate-600">${item.in_degree}</td>
+                <td class="py-3 px-4 text-center text-slate-600">${item.out_degree}</td>
+            </tr>
+        `).join('');
+    }
+
+    document.getElementById('top-n-select').addEventListener('change', (e) => {
+        const customInput = document.getElementById('top-n-custom');
+        if (e.target.value === 'custom') {
+            customInput.classList.remove('hidden');
+        } else {
+            customInput.classList.add('hidden');
+        }
+        renderTable();
+    });
+
+    document.getElementById('top-n-custom').addEventListener('input', renderTable);
+
+    document.getElementById('crawl-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const url = document.getElementById('url-input').value;
+        const depth = document.getElementById('depth-input').value;
+        const maxPages = document.getElementById('max-pages-input').value;
+        const submitBtn = document.getElementById('submit-btn');
+        const statusBar = document.getElementById('status-bar');
+        const loadingText = document.getElementById('loading-text');
+        const statsBadge = document.getElementById('stats-badge');
+
+        submitBtn.disabled = true;
+        submitBtn.classList.add('opacity-50');
+        statusBar.classList.remove('hidden');
+        loadingText.classList.remove('hidden');
+        statsBadge.classList.add('hidden');
+
+        try {
+            const response = await fetch('/api/crawl', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url, depth, max_pages: maxPages })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                alert(data.error || 'Terjadi kesalahan saat crawling.');
+                return;
+            }
+
+            allNodesData = data.nodes;
+            document.getElementById('stat-nodes').textContent = data.total_nodes;
+            document.getElementById('stat-edges').textContent = data.total_edges;
+
+            renderGraph(data.nodes, data.edges);
+            renderTable();
+
+            loadingText.classList.add('hidden');
+            statsBadge.classList.remove('hidden');
+        } catch (err) {
+            alert('Gagal terhubung ke server Python.');
+            console.error(err);
+        } finally {
+            submitBtn.disabled = false;
+            submitBtn.classList.remove('opacity-50');
+        }
+    });
+</script>
+{% endblock %}
