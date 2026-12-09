@@ -1,14 +1,568 @@
 {% extends "base.html" %}
 
-{% block title %}Paper Crawling - Crawling Multipage{% endblock %}
+{% block title %}Paper Crawling & Analisis Sitasi{% endblock %}
+
+{% block head_extra %}
+<script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<style>
+    #citation-graph {
+        width: 100%;
+        height: 540px;
+        background-color: #ffffff;
+        border: 1px solid #e5e7eb;
+        border-radius: 0.5rem;
+    }
+</style>
+{% endblock %}
 
 {% block content %}
 <div class="mb-6">
-    <h1 class="text-2xl font-bold text-slate-900">Paper Crawling</h1>
-    <p class="text-sm text-slate-500">Modul pencarian dan pengambilan metadata paper ilmiah.</p>
+    <h1 class="text-2xl font-bold text-slate-900">Paper Crawling & Analisis Sitasi</h1>
+    <p class="text-sm text-slate-500">Crawl paper berdasarkan kueri topik, ekstrak referensi (kedalaman 1 lapis), bangun graf sitasi, dan analisis ko-sitasi serta kopling bibliografi.</p>
 </div>
 
-<div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-    <p class="text-sm text-slate-600">Halaman Paper Crawling sedang dalam tahap persiapan. Logika crawling dan tampilan hasilnya akan ditambahkan di sini.</p>
+<!-- Panel Input -->
+<div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 mb-6">
+    <form id="paper-crawl-form" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+        <div class="md:col-span-5">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Kueri Pencarian Topik</label>
+            <input type="text" id="query-input" placeholder="crop type mapping deep learning" required
+                class="w-full px-3.5 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+        </div>
+
+        <div class="md:col-span-2">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Jumlah Paper</label>
+            <input type="number" id="max-papers-input" value="10" min="1" max="30"
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+        </div>
+
+        <div class="md:col-span-1">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Tahun Awal</label>
+            <input type="number" id="year-start-input" value="2022" min="1990" max="2030"
+                class="w-full px-2.5 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+        </div>
+
+        <div class="md:col-span-1">
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Tahun Akhir</label>
+            <input type="number" id="year-end-input" value="2026" min="1990" max="2030"
+                class="w-full px-2.5 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+        </div>
+
+        <div class="md:col-span-3">
+            <button type="submit" id="paper-submit-btn"
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition text-sm">
+                Mulai Crawl
+            </button>
+        </div>
+    </form>
+
+    <!-- Loading Indicator -->
+    <div id="paper-loading" class="hidden mt-4 pt-3 border-t border-slate-100 flex items-center gap-2 text-sm text-blue-600 font-medium">
+        <svg class="animate-spin h-4 w-4 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path>
+        </svg>
+        <span>Sedang mengambil paper, mengekstrak referensi, dan menghitung analisis sitasi...</span>
+    </div>
 </div>
+
+<!-- Kartu Ringkasan -->
+<div class="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-6">
+    <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold uppercase text-slate-500">Seed</div>
+        <div id="sum-seed" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold uppercase text-slate-500">Referensi</div>
+        <div id="sum-refs" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold uppercase text-slate-500">Referensi Unik</div>
+        <div id="sum-unique-refs" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold uppercase text-slate-500">Garis</div>
+        <div id="sum-edges" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold uppercase text-slate-500">Tanpa Ref</div>
+        <div id="sum-no-ref" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+    </div>
+</div>
+
+<!-- Navigasi 5 Tab -->
+<div class="flex flex-wrap gap-2 mb-4 border-b border-slate-200 pb-3">
+    <button type="button" data-tab="tab-paper" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white">Paper</button>
+    <button type="button" data-tab="tab-graf" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">Graf</button>
+    <button type="button" data-tab="tab-kosendasi" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">Ko-sitasi</button>
+    <button type="button" data-tab="tab-kopling" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">Kopling Bibliografi</button>
+    <button type="button" data-tab="tab-tautan" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">Analisis Tautan</button>
+</div>
+
+<!-- TAB 1: PAPER -->
+<section id="tab-paper" class="tab-panel bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+    <h2 class="text-base font-bold text-slate-800 mb-3">Daftar Paper Seed</h2>
+    <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+            <thead>
+                <tr class="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                    <th class="py-3 px-4 w-14">#</th>
+                    <th class="py-3 px-4">Judul Paper</th>
+                    <th class="py-3 px-4 w-24 text-center">Tahun</th>
+                    <th class="py-3 px-4">DOI</th>
+                    <th class="py-3 px-4 w-36 text-center">Jumlah Referensi</th>
+                </tr>
+            </thead>
+            <tbody id="paper-table-body" class="divide-y divide-slate-100 text-sm">
+                <tr>
+                    <td colspan="5" class="py-8 text-center text-slate-400">Belum ada data. Masukkan kueri lalu klik Mulai Crawl.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- TAB 2: GRAF -->
+<section id="tab-graf" class="tab-panel hidden bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+    <div class="flex flex-wrap justify-between items-center gap-4 mb-4">
+        <div>
+            <h2 class="text-base font-bold text-slate-800">Graf Sitasi (Seed &rarr; Referensi)</h2>
+            <p class="text-xs text-slate-500">Biru: Seed paper | Amber/Kuning: Referensi. Ukuran simpul dipengaruhi jumlah sitiran yang masuk.</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <label for="min-citations-input" class="text-xs font-semibold text-slate-600">Minimal dikutip N paper seed:</label>
+            <input type="number" id="min-citations-input" value="1" min="1" max="30"
+                class="w-20 px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm">
+        </div>
+    </div>
+
+    <div id="citation-graph"></div>
+
+    <!-- Detail Simpul Terpilih -->
+    <div id="node-detail-box" class="mt-4 p-4 rounded-lg bg-slate-50 border border-slate-200 text-sm">
+        <div class="font-semibold text-slate-800 mb-1">Detail Simpul</div>
+        <p id="node-detail-content" class="text-slate-600">Klik salah satu simpul pada graf untuk melihat judul, penulis, DOI, dan daftar paper yang mengutipnya.</p>
+    </div>
+</section>
+
+<!-- TAB 3: KO-SITASI -->
+<section id="tab-kosendasi" class="tab-panel hidden space-y-6">
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+        <h2 class="text-base font-bold text-slate-800 mb-1">Peringkat Total Ko-sitasi Tertinggi</h2>
+        <p class="text-xs text-slate-500 mb-4">Referensi yang paling sering muncul dalam pasangan ko-sitasi di seluruh paper seed.</p>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+                <thead>
+                    <tr class="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                        <th class="py-3 px-4 w-16">Rank</th>
+                        <th class="py-3 px-4">Judul Referensi</th>
+                        <th class="py-3 px-4">DOI</th>
+                        <th class="py-3 px-4 w-20 text-center">Tahun</th>
+                        <th class="py-3 px-4 w-28 text-center">Dikutip Seed</th>
+                        <th class="py-3 px-4 w-32 text-right">Skor Ko-sitasi</th>
+                    </tr>
+                </thead>
+                <tbody id="top-cocitation-body" class="divide-y divide-slate-100 text-sm">
+                    <tr>
+                        <td colspan="6" class="py-8 text-center text-slate-400">Belum ada data ko-sitasi.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+        <h2 class="text-base font-bold text-slate-800 mb-1">Pasangan Paper Ko-sitasi</h2>
+        <p class="text-xs text-slate-500 mb-4">Pasangan referensi yang sama-sama dikutip oleh paper seed yang sama.</p>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+                <thead>
+                    <tr class="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                        <th class="py-3 px-4 w-16">#</th>
+                        <th class="py-3 px-4">Referensi 1</th>
+                        <th class="py-3 px-4">Referensi 2</th>
+                        <th class="py-3 px-4 w-32 text-center">Frekuensi</th>
+                    </tr>
+                </thead>
+                <tbody id="pair-cocitation-body" class="divide-y divide-slate-100 text-sm">
+                    <tr>
+                        <td colspan="4" class="py-8 text-center text-slate-400">Belum ada pasangan ko-sitasi.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<!-- TAB 4: KOPLING BIBLIOGRAFI -->
+<section id="tab-kopling" class="tab-panel hidden bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+    <h2 class="text-base font-bold text-slate-800 mb-1">Kopling Bibliografi Antar Paper Seed</h2>
+    <p class="text-xs text-slate-500 mb-4">Pasangan paper seed yang memiliki referensi bersama terbanyak. Klik baris untuk melihat daftar referensi bersama.</p>
+
+    <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+            <thead>
+                <tr class="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                    <th class="py-3 px-4 w-16">#</th>
+                    <th class="py-3 px-4">Paper Seed A</th>
+                    <th class="py-3 px-4">Paper Seed B</th>
+                    <th class="py-3 px-4 w-36 text-center">Referensi Sama</th>
+                </tr>
+            </thead>
+            <tbody id="coupling-table-body" class="divide-y divide-slate-100 text-sm">
+                <tr>
+                    <td colspan="4" class="py-8 text-center text-slate-400">Belum ada data kopling bibliografi.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div id="shared-refs-box" class="hidden mt-5 p-4 rounded-lg bg-slate-50 border border-slate-200 text-sm">
+        <div class="font-semibold text-slate-800 mb-2" id="shared-refs-title">Daftar Referensi Bersama</div>
+        <ul id="shared-refs-list" class="list-disc pl-5 space-y-1 text-slate-700"></ul>
+    </div>
+</section>
+
+<!-- TAB 5: ANALISIS TAUTAN -->
+<section id="tab-tautan" class="tab-panel hidden bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+    <h2 class="text-base font-bold text-slate-800 mb-1">Analisis Tautan (PageRank & In-Degree)</h2>
+    <p class="text-xs text-slate-500 mb-4">Peringkat simpul berdasarkan skor PageRank dan jumlah sitiran masuk (in-degree).</p>
+    <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+            <thead>
+                <tr class="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                    <th class="py-3 px-4 w-16">Rank</th>
+                    <th class="py-3 px-4">Judul / Simpul</th>
+                    <th class="py-3 px-4 w-24 text-center">Tipe</th>
+                    <th class="py-3 px-4 w-32 text-right">PageRank</th>
+                    <th class="py-3 px-4 w-28 text-center">In-Degree</th>
+                    <th class="py-3 px-4 w-28 text-center">Out-Degree</th>
+                </tr>
+            </thead>
+            <tbody id="link-analysis-body" class="divide-y divide-slate-100 text-sm">
+                <tr>
+                    <td colspan="6" class="py-8 text-center text-slate-400">Belum ada data analisis tautan.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+    let paperResultData = null;
+    let citationNetwork = null;
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    // Ganti tab aktif
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-tab');
+
+            document.querySelectorAll('.tab-btn').forEach(b => {
+                b.classList.remove('bg-blue-600', 'text-white');
+                b.classList.add('bg-white', 'text-slate-700', 'border', 'border-slate-200');
+            });
+            btn.classList.remove('bg-white', 'text-slate-700', 'border', 'border-slate-200');
+            btn.classList.add('bg-blue-600', 'text-white');
+
+            document.querySelectorAll('.tab-panel').forEach(panel => {
+                panel.classList.add('hidden');
+            });
+            document.getElementById(targetId).classList.remove('hidden');
+
+            if (targetId === 'tab-graf' && paperResultData) {
+                renderCitationGraph();
+            }
+        });
+    });
+
+    function renderSummary(summary) {
+        document.getElementById('sum-seed').textContent = summary.seed_count ?? 0;
+        document.getElementById('sum-refs').textContent = summary.total_references ?? 0;
+        document.getElementById('sum-unique-refs').textContent = summary.unique_references ?? 0;
+        document.getElementById('sum-edges').textContent = summary.graph_edges ?? 0;
+        document.getElementById('sum-no-ref').textContent = summary.without_references ?? 0;
+    }
+
+    function renderPapersTab(papers) {
+        const tbody = document.getElementById('paper-table-body');
+        if (!papers || papers.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">Tidak ada paper ditemukan untuk kueri ini.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = papers.map((p, idx) => {
+            const doiHtml = p.doi
+                ? `<a href="https://doi.org/${escapeHtml(p.doi)}" target="_blank" class="text-blue-600 hover:underline break-all">${escapeHtml(p.doi)}</a>`
+                : `<span class="text-slate-400">-</span>`;
+
+            const refBadge = p.has_references
+                ? `<span class="font-semibold text-slate-800">${p.ref_count}</span>`
+                : `<span class="inline-block px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800 font-medium">Tanpa ref (0)</span>`;
+
+            return `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 font-bold text-slate-600">#${idx + 1}</td>
+                    <td class="py-3 px-4 font-medium text-slate-900">${escapeHtml(p.title)}</td>
+                    <td class="py-3 px-4 text-center text-slate-600">${escapeHtml(p.year)}</td>
+                    <td class="py-3 px-4">${doiHtml}</td>
+                    <td class="py-3 px-4 text-center">${refBadge}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderCitationGraph() {
+        if (!paperResultData || !paperResultData.graph) return;
+        const container = document.getElementById('citation-graph');
+        const minCit = Math.max(1, parseInt(document.getElementById('min-citations-input').value || '1', 10));
+
+        const allNodes = paperResultData.graph.nodes || [];
+        const allEdges = paperResultData.graph.edges || [];
+
+        const visibleNodes = allNodes.filter(n => {
+            if (n.node_type === 'seed') return true;
+            return (n.cited_by_count || 0) >= minCit;
+        });
+        const visibleIds = new Set(visibleNodes.map(n => n.id));
+        const visibleEdges = allEdges.filter(e => visibleIds.has(e.from) && visibleIds.has(e.to));
+
+        const nodeMap = {};
+        visibleNodes.forEach(n => { nodeMap[n.id] = n; });
+
+        const visNodes = new vis.DataSet(visibleNodes.map(n => {
+            const isSeed = n.node_type === 'seed';
+            const cit = n.cited_by_count || 0;
+            const size = isSeed ? 18 : Math.min(34, 10 + cit * 4);
+            const shortLabel = n.label.length > 32 ? n.label.substring(0, 32) + '...' : n.label;
+
+            return {
+                id: n.id,
+                label: shortLabel,
+                color: isSeed
+                    ? { background: '#2563eb', border: '#1d4ed8' }
+                    : { background: '#f59e0b', border: '#d97706' },
+                font: { color: '#1e293b', size: 11 },
+                size: size
+            };
+        }));
+
+        const visEdges = new vis.DataSet(visibleEdges.map(e => ({
+            from: e.from,
+            to: e.to,
+            arrows: { to: { enabled: true, scaleFactor: 0.5 } },
+            color: { color: '#94a3b8', opacity: 0.6 }
+        })));
+
+        const options = {
+            nodes: { shape: 'dot' },
+            edges: { smooth: { type: 'continuous' } },
+            physics: {
+                stabilization: true,
+                barnesHut: { gravitationalConstant: -3500, springLength: 145 }
+            },
+            interaction: { hover: true }
+        };
+
+        citationNetwork = new vis.Network(container, { nodes: visNodes, edges: visEdges }, options);
+
+        citationNetwork.on('click', params => {
+            const box = document.getElementById('node-detail-content');
+            if (!params.nodes || params.nodes.length === 0) return;
+            const clickedId = params.nodes[0];
+            const info = nodeMap[clickedId];
+            if (!info) return;
+
+            const authorsText = (info.authors && info.authors.length > 0) ? info.authors.join(', ') : '-';
+            const doiText = info.doi
+                ? `<a href="https://doi.org/${escapeHtml(info.doi)}" target="_blank" class="text-blue-600 hover:underline">${escapeHtml(info.doi)}</a>`
+                : '-';
+            const citersText = (info.cited_by_titles && info.cited_by_titles.length > 0)
+                ? info.cited_by_titles.map(t => `<li class="text-slate-700">${escapeHtml(t)}</li>`).join('')
+                : '<li class="text-slate-400">Tidak ada data pengutip dalam seed</li>';
+
+            box.innerHTML = `
+                <div class="font-bold text-slate-900 mb-1">${escapeHtml(info.label)} (${escapeHtml(info.year)})</div>
+                <div class="text-xs text-slate-600 mb-1"><strong>Tipe:</strong> ${info.node_type === 'seed' ? 'Seed Paper' : 'Referensi'} | <strong>DOI:</strong> ${doiText}</div>
+                <div class="text-xs text-slate-600 mb-2"><strong>Penulis:</strong> ${escapeHtml(authorsText)}</div>
+                <div class="text-xs font-semibold text-slate-700">Paper yang mengutip (${info.cited_by_count || 0}):</div>
+                <ul class="list-disc pl-5 text-xs mt-1 space-y-0.5">${citersText}</ul>
+            `;
+        });
+    }
+
+    function renderCocitationTab(cocitation) {
+        const topBody = document.getElementById('top-cocitation-body');
+        const pairBody = document.getElementById('pair-cocitation-body');
+
+        const topPapers = (cocitation && cocitation.top_papers) || [];
+        const pairs = (cocitation && cocitation.pairs) || [];
+
+        if (topPapers.length === 0) {
+            topBody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400">Belum ada data ko-sitasi.</td></tr>`;
+        } else {
+            topBody.innerHTML = topPapers.map((item, idx) => {
+                const doiHtml = item.doi
+                    ? `<a href="https://doi.org/${escapeHtml(item.doi)}" target="_blank" class="text-blue-600 hover:underline break-all">${escapeHtml(item.doi)}</a>`
+                    : `<span class="text-slate-400">-</span>`;
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="py-3 px-4 font-bold text-slate-700">#${idx + 1}</td>
+                        <td class="py-3 px-4 font-medium text-slate-900">${escapeHtml(item.title)}</td>
+                        <td class="py-3 px-4">${doiHtml}</td>
+                        <td class="py-3 px-4 text-center text-slate-600">${escapeHtml(item.year)}</td>
+                        <td class="py-3 px-4 text-center text-slate-600">${item.cited_by_seed_count}</td>
+                        <td class="py-3 px-4 text-right font-mono font-bold text-blue-700">${item.total_cocitation_score}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        if (pairs.length === 0) {
+            pairBody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-400">Belum ada pasangan ko-sitasi.</td></tr>`;
+        } else {
+            pairBody.innerHTML = pairs.map((p, idx) => `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 font-bold text-slate-600">#${idx + 1}</td>
+                    <td class="py-3 px-4 text-slate-800">${escapeHtml(p.source_title)}</td>
+                    <td class="py-3 px-4 text-slate-800">${escapeHtml(p.target_title)}</td>
+                    <td class="py-3 px-4 text-center font-mono font-semibold text-slate-800">${p.cocitation_count}</td>
+                </tr>
+            `).join('');
+        }
+    }
+
+    function renderCouplingTab(couplingList) {
+        const tbody = document.getElementById('coupling-table-body');
+        document.getElementById('shared-refs-box').classList.add('hidden');
+
+        if (!couplingList || couplingList.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-400">Tidak ada pasangan paper seed yang berbagi referensi bersama.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = couplingList.map((item, idx) => `
+            <tr data-coupling-idx="${idx}" class="coupling-row hover:bg-blue-50/50 cursor-pointer transition">
+                <td class="py-3 px-4 font-bold text-slate-600">#${idx + 1}</td>
+                <td class="py-3 px-4 text-slate-900 font-medium">${escapeHtml(item.paper1_title)}</td>
+                <td class="py-3 px-4 text-slate-900 font-medium">${escapeHtml(item.paper2_title)}</td>
+                <td class="py-3 px-4 text-center font-mono font-bold text-blue-700">${item.shared_count}</td>
+            </tr>
+        `).join('');
+
+        document.querySelectorAll('.coupling-row').forEach(row => {
+            row.addEventListener('click', () => {
+                const idx = parseInt(row.getAttribute('data-coupling-idx'), 10);
+                const selected = couplingList[idx];
+                if (!selected) return;
+
+                const box = document.getElementById('shared-refs-box');
+                const titleEl = document.getElementById('shared-refs-title');
+                const listEl = document.getElementById('shared-refs-list');
+
+                titleEl.textContent = `Referensi Bersama (${selected.shared_count}) antara "${selected.paper1_title}" dan "${selected.paper2_title}"`;
+                listEl.innerHTML = (selected.shared_references || []).map(r => {
+                    const doiPart = r.doi ? ` — <span class="text-xs text-slate-500">DOI: ${escapeHtml(r.doi)}</span>` : '';
+                    return `<li>${escapeHtml(r.title)}${doiPart}</li>`;
+                }).join('');
+
+                box.classList.remove('hidden');
+            });
+        });
+    }
+
+    function renderLinkAnalysisTab(linkList) {
+        const tbody = document.getElementById('link-analysis-body');
+        if (!linkList || linkList.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400">Belum ada data analisis tautan.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = linkList.slice(0, 100).map((item, idx) => {
+            const typeBadge = item.node_type === 'seed'
+                ? `<span class="px-2 py-0.5 text-xs rounded bg-blue-100 text-blue-800 font-medium">Seed</span>`
+                : `<span class="px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800 font-medium">Ref</span>`;
+
+            return `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 font-bold text-slate-700">#${idx + 1}</td>
+                    <td class="py-3 px-4 text-slate-900">${escapeHtml(item.title)}</td>
+                    <td class="py-3 px-4 text-center">${typeBadge}</td>
+                    <td class="py-3 px-4 text-right font-mono font-semibold text-slate-800">${Number(item.pagerank).toFixed(6)}</td>
+                    <td class="py-3 px-4 text-center text-slate-700">${item.in_degree}</td>
+                    <td class="py-3 px-4 text-center text-slate-700">${item.out_degree}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    document.getElementById('min-citations-input').addEventListener('input', () => {
+        if (paperResultData) {
+            renderCitationGraph();
+        }
+    });
+
+    document.getElementById('paper-crawl-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const query = document.getElementById('query-input').value.trim();
+        const maxPapers = document.getElementById('max-papers-input').value;
+        const yearStart = document.getElementById('year-start-input').value;
+        const yearEnd = document.getElementById('year-end-input').value;
+
+        const btn = document.getElementById('paper-submit-btn');
+        const loading = document.getElementById('paper-loading');
+
+        btn.disabled = true;
+        btn.classList.add('opacity-50');
+        loading.classList.remove('hidden');
+
+        try {
+            const response = await fetch('/api/paper-crawl', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    query,
+                    max_papers: maxPapers,
+                    year_start: yearStart,
+                    year_end: yearEnd
+                })
+            });
+
+            const data = await response.json();
+            if (!response.ok) {
+                alert(data.error || 'Terjadi kesalahan saat melakukan paper crawling.');
+                return;
+            }
+
+            paperResultData = data;
+            renderSummary(data.summary || {});
+            renderPapersTab(data.papers || []);
+            renderCocitationTab(data.cocitation || {});
+            renderCouplingTab(data.bibliographic_coupling || []);
+            renderLinkAnalysisTab(data.link_analysis || []);
+
+            if (!document.getElementById('tab-graf').classList.contains('hidden')) {
+                renderCitationGraph();
+            }
+        } catch (err) {
+            console.error(err);
+            alert('Gagal terhubung ke server Python.');
+        } finally {
+            btn.disabled = false;
+            btn.classList.remove('opacity-50');
+            loading.classList.add('hidden');
+        }
+    });
+</script>
 {% endblock %}

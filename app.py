@@ -1,6 +1,7 @@
 import os
 from flask import Flask, jsonify, render_template, request
 from services.pagerank import crawl_website, is_valid_url
+from services.paper import crawl_papers_and_analyze
 
 app = Flask(__name__)
 
@@ -35,6 +36,41 @@ def api_crawl():
 
     result = crawl_website(url, max_depth=depth, max_pages=max_pages)
     return jsonify(result)
+
+
+@app.route("/api/paper-crawl", methods=["POST"])
+def api_paper_crawl():
+    data = request.json or {}
+    query = (data.get("query") or "").strip()
+    if not query:
+        return jsonify({"error": "Kueri pencarian tidak boleh kosong"}), 400
+
+    try:
+        max_papers = int(data.get("max_papers", 10))
+    except (TypeError, ValueError):
+        max_papers = 10
+
+    try:
+        year_start = int(data.get("year_start", 2022))
+    except (TypeError, ValueError):
+        year_start = 2022
+
+    try:
+        year_end = int(data.get("year_end", 2026))
+    except (TypeError, ValueError):
+        year_end = 2026
+
+    try:
+        result = crawl_papers_and_analyze(
+            query=query,
+            max_papers=max_papers,
+            year_start=year_start,
+            year_end=year_end,
+        )
+        return jsonify(result)
+    except Exception as exc:
+        print(f"Error saat paper crawling: {exc}")
+        return jsonify({"error": f"Gagal memproses paper crawling: {exc}"}), 500
 
 
 if __name__ == "__main__":
